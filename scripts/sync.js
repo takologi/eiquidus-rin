@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const lib = require('../lib/explorer');
 const blkSync = require('../lib/block_sync');
+const fastSync = require('../lib/fast_block_sync');
 const db = require('../lib/database');
 const Tx = require('../models/tx');
 const Address = require('../models/address');
@@ -130,6 +131,9 @@ function usage() {
   console.log('check            Checks index for (and adds) any missing transactions/addresses');
   console.log('                 Optional parameter: block number to start checking from');
   console.log('reindex          Clears index then resyncs from genesis to current block');
+  console.log('fastsync         Same result as update, but loads the blocks in large batches');
+  console.log('                 Use this for the initial sync or to catch up after a long break');
+  console.log('fastreindex      Same as reindex, but resyncs with fastsync');
   console.log('reindex-rich     Clears and recreates the richlist data');
   console.log('reindex-txcount  Rescan and flatten the tx count value for faster access');
   console.log('reindex-last     Rescan and flatten the last blockindex value for faster access');
@@ -1264,6 +1268,53 @@ function block_sync(reindex, stats) {
   });
 }
 
+// loads the blocks with the fast sync and then continues with the normal sync, which adds the blocks that
+// were created in the meantime and updates all data that depends on the blocks (orphans, richlist, network history..)
+function fast_block_sync(reindex, stats) {
+  // get the last synced block index value
+  let last = (stats.last ? stats.last : 0);
+
+  // get the total number of blocks
+  let count = (stats.count ? stats.count : 0);
+
+  // Check if the sync msg should be shown
+  check_show_sync_message(count - last);
+
+  fastSync.update_tx_db(settings.coin.name, last, count, stats.txes, function(err) {
+    if (err) {
+      console.log(`${settings.localization.ex_error}: Fast sync failed: ${err && err.stack ? err.stack : err}`);
+      exit(1);
+    } else if (stopSync) {
+      // check if the script stopped prematurely
+      console.log(`${(reindex ? 'Reindex' : 'Block sync')} was stopped prematurely`);
+      exit(1);
+    } else {
+      db.update_db(settings.coin.name, function(nstats) {
+        // check if stats returned properly
+        if (nstats !== false) {
+          // finish with the normal block sync
+          block_sync(reindex, nstats);
+        } else {
+          // update_db threw an error so exit
+          exit(1);
+        }
+      });
+    }
+  });
+}
+
+// same as db.update_db but first restores the data from before a fast sync batch that was interrupted (if there is one),
+// which must be done before block data is read or changed
+function update_db_for_block_data(cb) {
+  fastSync.recover_interrupted_batch(settings.coin.name, function(err) {
+    if (err) {
+      console.log(err);
+      return cb(false);
+    } else
+      db.update_db(settings.coin.name, cb);
+  });
+}
+
 async function bulk_upsert_wallet_state(checkpoint_height, rows) {
   const batch_size = settings.sync.batch_size;
   let index = 0;
@@ -1766,6 +1817,12 @@ if (process.argv[2] == null || process.argv[2] == 'index' || process.argv[2] == 
     case 'reindex':
       mode = 'reindex';
       break;
+    case 'fastsync':
+      mode = 'fastsync';
+      break;
+    case 'fastreindex':
+      mode = 'fastreindex';
+      break;
     case 'reindex-rich':
       mode = 'reindex-rich';
       break;
@@ -1825,7 +1882,7 @@ if (lib.is_locked([database]) == false) {
     // all tests passed. OK to run sync
     console.log(`${settings.localization.script_launched }: ${process.pid}`);
 
-    if (mode == 'update') {
+    if (mode == 'update' || mode == 'fastsync') {
       switch (database) {
         case 'index':
           console.log(`${settings.localization.syncing_blocks}.. ${settings.localization.please_wait}..`);
@@ -1915,12 +1972,12 @@ if (lib.is_locked([database]) == false) {
             exit(1);
           } else {
             // determine which index mode to run
-            if (mode == 'reindex') {
+            if (mode == 'reindex' || mode == 'fastreindex') {
               const { execSync } = require('child_process');
 
               try {
                 // delete the database
-                execSync(`node ./scripts/delete_database.js ${mode}`, {stdio : 'inherit'});
+                execSync('node ./scripts/delete_database.js reindex', {stdio : 'inherit'});
               } catch (err) {
                 // delete_database.js was not successful, so exit
                 exit(1);
@@ -1930,14 +1987,17 @@ if (lib.is_locked([database]) == false) {
                 // check if stats returned properly
                 if (stats !== false) {
                   // start the block sync
-                  block_sync(true, stats);
+                  if (mode == 'fastreindex')
+                    fast_block_sync(true, stats);
+                  else
+                    block_sync(true, stats);
                 } else {
                   // update_db threw an error so exit
                   exit(1);
                 }
               });
             } else if (mode == 'check') {
-              db.update_db(settings.coin.name, function(stats) {
+              update_db_for_block_data(function(stats) {
                 // check if stats returned properly
                 if (stats !== false) {
                   console.log(`${settings.localization.checking_blocks}.. ${settings.localization.please_wait}..`);
@@ -1960,7 +2020,7 @@ if (lib.is_locked([database]) == false) {
                 }
               });
             } else if (mode == 'update') {
-              db.update_db(settings.coin.name, function(stats) {
+              update_db_for_block_data(function(stats) {
                 // check if stats returned properly
                 if (stats !== false) {
                   // start the block sync
@@ -1970,8 +2030,19 @@ if (lib.is_locked([database]) == false) {
                   exit(1);
                 }
               });
+            } else if (mode == 'fastsync') {
+              update_db_for_block_data(function(stats) {
+                // check if stats returned properly
+                if (stats !== false) {
+                  // start the fast block sync
+                  fast_block_sync(false, stats);
+                } else {
+                  // update_db threw an error so exit
+                  exit(1);
+                }
+              });
             } else if (mode == 'reindex-rich') {
-              db.update_db(settings.coin.name, function(stats) {
+              update_db_for_block_data(function(stats) {
                 // check if stats returned properly
                 if (stats !== false) {
                   console.log('Check richlist');
@@ -2009,7 +2080,7 @@ if (lib.is_locked([database]) == false) {
                 }
               });
             } else if (mode == 'reindex-txcount') {
-              db.update_db(settings.coin.name, function(stats) {
+              update_db_for_block_data(function(stats) {
                 // check if stats returned properly
                 if (stats !== false) {
                   console.log(`${settings.localization.calculating_tx_count}.. ${settings.localization.please_wait}..`);
@@ -2036,7 +2107,7 @@ if (lib.is_locked([database]) == false) {
                 }
               });
             } else if (mode == 'reindex-last') {
-              db.update_db(settings.coin.name, function(stats) {
+              update_db_for_block_data(function(stats) {
                 // check if stats returned properly
                 if (stats !== false) {
                   console.log(`${settings.localization.finding_last_blockindex}.. ${settings.localization.please_wait}..`);
@@ -2079,7 +2150,7 @@ if (lib.is_locked([database]) == false) {
                 }
               });
             } else if (mode == 'checkpoint') {
-              db.update_db(settings.coin.name, function(stats) {
+              update_db_for_block_data(function(stats) {
                 if (stats !== false) {
                   build_history_checkpoints(checkpoint_tx_interval, function() {
                     exit(0);

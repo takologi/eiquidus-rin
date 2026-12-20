@@ -54,6 +54,7 @@ Table of Contents
   - [Reload Explorer Using Forever (Alternate Production Option)](#reload-explorer-using-forever-alternate-production-option)
 - [Syncing Databases with the Blockchain](#syncing-databases-with-the-blockchain)
   - [Commands for Manually Syncing Databases](#commands-for-manually-syncing-databases)
+  - [Fast Block Sync](#fast-block-sync)
   - [Sample Crontab](#sample-crontab)
 - [Wallet Settings](#wallet-settings)
 - [Run Express Webserver on Port 80](#run-express-webserver-on-port-80)
@@ -100,6 +101,7 @@ Table of Contents
 - Platform independent (tested to run on Windows, MacOS and Linux) **NOTE:** Most of the instructions in this guide were written for use with Linux and may need to be modified when using another OS
 - Mobile-friendly
 - Multi-threaded block sync
+- Fast block sync for the initial sync of the blockchain (loads whole blocks in large batches, see [Fast Block Sync](#fast-block-sync))
 - Sass support
 - Pages/features:
   - **Home/Explorer:** Displays latest blockchain transactions
@@ -527,6 +529,9 @@ update           Updates index from last sync to current block
 check            Checks index for (and adds) any missing transactions/addresses
                  Optional parameter: block number to start checking from
 reindex          Clears index then resyncs from genesis to current block
+fastsync         Same result as update, but loads the blocks in large batches
+                 Use this for the initial sync or to catch up after a long break
+fastreindex      Same as reindex, but resyncs with fastsync
 reindex-rich     Clears and recreates the richlist data
 reindex-txcount  Rescan and flatten the tx count value for faster access
 reindex-last     Rescan and flatten the last blockindex value for faster access
@@ -543,6 +548,7 @@ Notes:
 - The market + peers databases only support (& defaults to) reindex mode.
 - If check mode finds missing data (other than new data since last sync),
   this likely means that sync.update_timeout in settings.json is set too low.
+- fastsync needs api_cmds.use_rpc = true and a wallet that returns transaction details with `getblock <hash> 2`.
 - Checkpoint mode is optional but recommended for fast history browser queries.
 - If no interval is provided, checkpoint mode uses sync.checkpoint_tx_interval from settings.json.
 - market-history updates `historical_market_5m` directly (cron-friendly upsert per pair + 5m bucket).
@@ -555,6 +561,7 @@ Notes:
 A number of npm scripts are included with the explorer for easy syncing of the various explorer databases. The following scripts are the main commands used for syncing the explorer with your blockchain:
 
 - `npm run sync-blocks`: Connect to the wallet daemon to pull blocks/transactions into the explorer, starting from genesis to current block. Repeat calls of this command will remember the last block downloaded, to allow continuous syncing of new blocks.
+- `npm run sync-blocks-fast`: Same result as `npm run sync-blocks`, but many times faster when there are a lot of blocks to sync. Use it for the initial sync of the blockchain or to catch up after the explorer was not synced for a long time. See [Fast Block Sync](#fast-block-sync) for details.
 - `npm run sync-markets`: Connect to the various exchange apis as defined in the `settings.json` file to provide market related data such as market summaries, orderbooks, trade history and charts.
 - `npm run sync-peers`: Connect to the wallet daemon and pull in data regarding connected nodes.
 - `npm run sync-masternodes`: Connect to the wallet daemon and pull in the list of active masternodes on the network. *\*only applicable to masternode coins*
@@ -564,11 +571,34 @@ A small handful of useful scripts are also included to assist in solving various
 
 - `npm run check-blocks`: Recheck all previously synced blocks by comparing against the wallet daemon to look for and add any missing transactions/addresses. Optional parameter: block number to start checking from. Example: `npm run check-blocks 1000` will begin the check starting at block 1000. :warning: **WARNING:** This can take a very long time depending on the length of the blockchain and is generally not recommended unless absolutely necessary. Furthermore, while you are checking for missing data, you will be unable to sync new blocks into the explorer until the check command has finished. If you do find missing transactions with this check (other than new data since last sync), this likely means that `sync.update_timeout` in `settings.json` is set too low.
 - `npm run reindex`: Delete all blocks, transactions and addresses, and resync from genesis to current block. :warning: **WARNING:** This will wipe out all blockchain-related data from the explorer. It is recommended to [backup the explorer database](#backup-database-script) before continuing with this command.
+- `npm run reindex-fast`: Same as `npm run reindex`, but the blocks are resynced with the [fast block sync](#fast-block-sync). :warning: **WARNING:** This will wipe out all blockchain-related data from the explorer, the same as `npm run reindex`.
 - `npm run reindex-rich`: Clears and recreates the richlist data for the top 100 coin holders page. Rarely needed, but can be useful for debugging or if you are certain the richlist data is incorrect for some reason.
 - `npm run reindex-txcount`: Recalculate the count of transactions stored in `stats.txes` by recounting the txes stored in the mongo database. Rarely needed, but can be useful for debugging or if you notice the main list of transactions is showing the wrong number of entries. If this value is off for some reason, you will not be able to page back to the 1st blocks on the main list of transactions for example.
 - `npm run reindex-last`: Lookup the last transaction in the mongo database and reset the `stats.last` value to that most recent block index. Rarely needed, but can be useful for debugging. The `stats.last` value is used to remember which block the last sync left off on to resume syncing from the next block.
 
 Also see the [Useful Scripts](#useful-scripts) section for more helpful scripts.
+
+#### Fast Block Sync
+
+The normal block sync (`npm run sync-blocks`) asks the wallet daemon for every transaction and for the previous transaction of every input one by one, and saves every transaction on its own. That is fine for the few new blocks that arrive between two cron runs, but it takes hours or days for a whole blockchain.
+
+`npm run sync-blocks-fast` saves the same data in a different way:
+
+- Whole blocks are downloaded together with all of their transactions, up to 200 blocks per request and several requests at the same time.
+- Blocks are processed in chain order and the unspent outputs are kept in memory, so the address and amount of an input are known without asking the wallet daemon again.
+- Transactions and address changes are collected over many blocks and written to the database in large batches.
+
+When the fast sync reaches the current block it continues with the normal block sync, which adds the blocks that were created in the meantime and updates everything that depends on the block data (orphaned blocks, richlist, network history). No other command is needed afterwards.
+
+Things to know:
+
+- The data in the `txes`, `addresses` and `addresstxes` collections is the same as the data that the normal sync saves. The transaction data is prepared by the same code in both cases.
+- It can be stopped (Ctrl+C or `kill`) and started again at any time. It finishes the batch it is working on and continues from there on the next start.
+- If the process dies in the middle of a batch (crash, power loss, `kill -9`), the next block sync of any kind first puts the data back to the state from before that batch. This is why the collection `fastsyncjournals` exists while a batch is being written.
+- It uses the same lock as `npm run sync-blocks`, so the two never run at the same time and an installed crontab does not need to be removed while the fast sync is running.
+- A block that already has transactions in the database is passed on to the normal sync, so it is safe to use on a partly synced database. It is only faster for blocks that are not in the database yet.
+- Wallet requirements: `api_cmds.use_rpc` must be `true` and the wallet daemon must return the transaction details of a block with `getblock <hash> 2`, which wallets based on Bitcoin Core do. The `txindex` feature is still needed, the same as for the normal sync.
+- Memory use depends on the number of unspent outputs of the blockchain. It can be limited with `sync.fast_sync.max_cached_outputs` in `settings.json`. The other settings in `sync.fast_sync` control how many blocks are requested from the wallet daemon at once.
 
 #### Sample Crontab
 
