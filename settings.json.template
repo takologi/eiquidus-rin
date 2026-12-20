@@ -25,10 +25,10 @@
   "wallet": {
     // host: The hostname or ip address of the wallet to connect to (default: localhost)
     "host": "localhost",
-    // port: The port # that the wallet is configured to listen for RPC requests on (default: 51573 for Exor wallet)
-    "port": 51573,
+    // port: The port # that the wallet is configured to listen for RPC requests on (default: 9556 for Rincoin wallet)
+    "port": 9556,
     // username: The wallet RPC username
-    "username": "exorrpc",
+    "username": "rincoinrpc",
     // password: The wallet RPC password
     "password": "sSTLyCkrD94Y8&9mr^m6W^Mk367Vr!!K"
   },
@@ -77,12 +77,12 @@
   "coin": {
     // name: Display name of the cryptocurrency coin being explored. This value is shown in page titles, headers, and labels.
     //       NOTE: This is a UI/display value and can differ from the database key. If the "coin.dbname" setting is left blank or not set to a valid value, the explorer will automatically fall back to using the "coin.name" value as the database key for coinstats/richlist/heavy queries for backward compatibility
-    "name": "Exor",
+    "name": "Rincoin",
     // dbname: MongoDB coin key used for coinstats/richlist/heavy queries.
     //         If omitted, the explorer will automatically fall back to "coin.name" for backward compatibility.
-    "dbname": "Exor",
+    "dbname": "Rincoin",
     // symbol: The cryptocurrency coin ticker/symbol value. This value is displayed anywhere that coin data is displayed including the index, address, block, movement, reward, richlist/top100 and tx pages
-    "symbol": "EXOR",
+    "symbol": "RIN",
     // decimals: Number of decimal places used when displaying price/balance/value fields
     //           Set to -1 to keep legacy behavior per page, set 0-8 to force fixed decimal display, values > 8 are clamped to 8
     "decimals": -1
@@ -734,7 +734,7 @@
     // genesis_block: Your coins genesis block hash is used to determine the beginning of the blockchain
     //                For many bitcoin clones you can use the following cmd to get the block hash of the genesis block: coin-cli getblockhash 0
     //                NOTE: If this value is not entered correctly it will not be possible for the explorer to find or navigate to the genesis block, neither via block or transaction hash
-    "genesis_block": "00014f36c648cdbc750f7dd28487a23cd9e0b0f95f5fccc5b5d01367e3f57469",
+    "genesis_block": "000096bdd6e4613ca89b074ebd6f609aba6fe3f868b34ee79380aa3bc7a8c9db",
     // multi_algorithm: a collection of settings that can be used to show a new column with the hash algorithm that was used to mine a particular block for multi-algo coins
     //                  If enabled, a new column will be displayed on the block page and main transaction homepage that displays the hash algorithm used to mine a particular block or tx
     //                  NOTE: Changing any of the options in this section will require a full reindex of the blockchain data before previously synced blocks can display the algorithm
@@ -769,9 +769,9 @@
       "show_description": true
     },
     // genesis_tx: Your coins genesis transaction hash is used to determine the beginning of the blockchain
-    //             For many bitcoin clones you can use the following cmd to find the list of transaction hashes from the genesis block: coin-cli getblock 00014f36c648cdbc750f7dd28487a23cd9e0b0f95f5fccc5b5d01367e3f57469
+    //             For many bitcoin clones you can use the following cmd to find the list of transaction hashes from the genesis block: coin-cli getblock 000096bdd6e4613ca89b074ebd6f609aba6fe3f868b34ee79380aa3bc7a8c9db
     //             NOTE: If this value is not entered correctly it will not be possible for the explorer to find or navigate to the genesis block by searching for the genesis transaction hash
-    "genesis_tx": "dd1d332ad2d8d8f49195056d482ae3c96fd2d16e9d166413b27ca7f19775644c",
+    "genesis_tx": "8590c08530d2ed422b726a938f07df8f380671569e04dcb556dcb9601c47cdad",
     // show_op_return: Determine whether to decode and show OP_RETURN values that may have been embeddeded in a transaction
     //                 NOTE: Enabling this option will require a full reindex of the blockchain data before previously synced transactions can display the OP_RETURN value
     "show_op_return": false,
@@ -1730,7 +1730,9 @@
     //         HEAVY: retrieved from getsupply rpc cmd (The "blockchain_specific.heavycoin.enabled" setting must be set to true and the "blockchain_specific.heavycoin.api_cmds.getsupply" setting must be set up correctly for this option to work properly)
     //         BALANCES : get the supply by running a query on the addresses collection and summing up all positive balances (potentially a long running query for blockchains with tons of addresses)
     //         TXOUTSET : retrieved from gettxoutsetinfo rpc cmd
-    "supply": "GETINFO",
+    //         NOTE: Rincoin Core has no getinfo rpc cmd and its getblockchaininfo rpc cmd returns no "moneysupply" value, so GETINFO and GETBLOCKCHAININFO always save a supply of 0, which also breaks the percent values on the richlist page
+    //               BALANCES gives the exact value (it matches the total of the unspent outputs reported by the wallet), COINBASE is slightly higher since fees paid out to miners are counted again
+    "supply": "BALANCES",
     // batch_size: The maximum number of records before saving data to the database.
     //             This value is used for syncing transactions, addresses and address transactions.
     //             Each record type is processed within a single block so batching only happens if there are more than `batch_size` txes in a single block for example.

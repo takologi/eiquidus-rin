@@ -279,6 +279,18 @@ If desired, multiple versions of Node.js can be installed at the same time with 
 nvm use 18.14.2
 ```
 
+**NOTE:** NVM installs Node.js for a single user only (into `~/.nvm`) and adds it to the path of that user's interactive shell. A crontab, a systemd service or another user will not find `node` and `npm` this way. If the explorer is synced from a crontab or runs as a service, install Node.js for the whole system instead:
+
+```
+node -v                         # only if Node.js is already installed with NVM: note the major version, e.g. v24
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+sudo apt-get install -y nodejs
+```
+
+Replace `24` in `setup_24.x` with the major version you want (or use `setup_lts.x` for the most recent LTS version). This adds the NodeSource package repository for Debian and Ubuntu and installs `node` and `npm` into `/usr/bin`, where every user and every crontab can find them, and later updates arrive with the normal system updates.
+
+If Node.js was installed with NVM before, open a new shell afterwards and make sure that `which node` shows `/usr/bin/node` (run `nvm deactivate` or remove the NVM lines from `~/.bashrc` / `~/.profile` if it still shows a path inside `~/.nvm`). When the major version of Node.js changed, also reinstall the modules of the explorer (`rm -rf node_modules && npm install` in the explorer directory) and the global modules you use, such as `pm2`.
+
 ##### MongoDB
 
 It is recommended to follow the install instructions at the official mongo website since they will be updated more often and have specific instructions for many different operating systems: [https://www.mongodb.com/docs/manual/administration/install-community/](https://www.mongodb.com/docs/manual/administration/install-community/).
@@ -347,6 +359,10 @@ cp ./settings.json.template ./settings.json
 ```
 
 *Make required changes in settings.json*
+
+The template is prepared for the Rincoin mainnet: coin name `Rincoin` and symbol `RIN`, wallet RPC port `9556`, the genesis block and genesis transaction, the network crawler settings and `sync.supply` set to `BALANCES`. What must always be changed are the database password (`dbsettings`) and the RPC username and password of your wallet daemon (`wallet`).
+
+**Coin supply note:** `sync.supply` must be `BALANCES`, `TXOUTSET` or `COINBASE` for Rincoin. `GETINFO` and `GETBLOCKCHAININFO` rely on values that Rincoin Core does not return, which saves a supply of 0 and makes the richlist page fail. After changing the value, run `npm run sync-blocks` once to save the new supply.
 
 **Coin naming note (compatibility-safe):**
 - `coin.name` is the display label used by the UI (titles, headers, labels).
@@ -602,7 +618,9 @@ Things to know:
 
 #### Sample Crontab
 
-*Example crontab; update index every minute, dashboard every minute, market data every 2 minutes, peers and masternodes every 5 minutes*
+*Example crontab; update index every minute, dashboard every minute, market data every 2 minutes, peers and masternodes every 5 minutes, network crawler in three cycles*
+
+**NOTE:** The connections, add nodes and statistics tables of the Network page are filled by the three `network-crawl` jobs and not by the peers sync. Without them the Network page stays empty. The page only lists nodes that were verified within the last 2 hours (`network_crawler.aging.reachable_ttl_hours`), so the jobs must run regularly.
 
 Easier crontab syntax using npm scripts, but may not work on some systems depending on permissions and how nodejs was installed:
 
@@ -614,6 +632,9 @@ Easier crontab syntax using npm scripts, but may not work on some systems depend
 */5 * * * * cd /path/to/explorer && npm run sync-peers > /dev/null 2>&1
 */5 * * * * cd /path/to/explorer && npm run sync-masternodes > /dev/null 2>&1
 0 */6 * * * cd /path/to/explorer && npm run sync-checkpoint > /dev/null 2>&1
+*/5 * * * * cd /path/to/explorer && /path/to/node scripts/sync.js network-crawl-seed > /dev/null 2>&1
+*/30 * * * * cd /path/to/explorer && npm run sync-network-crawl > /dev/null 2>&1
+0 3 1 * * cd /path/to/explorer && npm run sync-network-crawl-full > /dev/null 2>&1
 ```
 
 Or, run the crontab by calling the sync script directly, which should work better in the event you have problems running the npm scripts from a crontab:
@@ -626,7 +647,18 @@ Or, run the crontab by calling the sync script directly, which should work bette
 */5 * * * * cd /path/to/explorer && /path/to/node scripts/sync.js peers > /dev/null 2>&1
 */5 * * * * cd /path/to/explorer && /path/to/node scripts/sync.js masternodes > /dev/null 2>&1
 0 */6 * * * cd /path/to/explorer && /path/to/node scripts/sync.js checkpoint > /dev/null 2>&1
+*/5 * * * * cd /path/to/explorer && /path/to/node scripts/sync.js network-crawl-seed > /dev/null 2>&1
+*/30 * * * * cd /path/to/explorer && /path/to/node scripts/sync.js network-crawl > /dev/null 2>&1
+0 3 1 * * cd /path/to/explorer && /path/to/node scripts/sync.js network-crawl-full > /dev/null 2>&1
 ```
+
+The three network crawler jobs do the following:
+
+- `network-crawl-seed` (every 5 minutes): saves the nodes that the wallet daemon is connected to right now and checks the recently reachable nodes again. Quick.
+- `network-crawl` (every 30 minutes): connects to nodes that are not verified yet or whose last check is old, and asks them for more node addresses. One run can take over 20 minutes because every node is given about a minute to answer.
+- `network-crawl-full` (once a month): checks and geolocates every known node again.
+
+`/path/to/node` must be the full path of the `node` program (`which node`), since a crontab does not use the path of your shell. See the note about a system-wide install in the [Node.js](#nodejs) section if `node` was installed with NVM.
 
 ### Wallet Settings
 
