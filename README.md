@@ -606,6 +606,8 @@ The normal block sync (`npm run sync-blocks`) asks the wallet daemon for every t
 
 When the fast sync reaches the current block it continues with the normal block sync, which adds the blocks that were created in the meantime and updates everything that depends on the block data (orphaned blocks, richlist, network history). No other command is needed afterwards.
 
+The Dashboard page keeps its own data and is filled separately, see the dashboard note in the [Sample Crontab](#sample-crontab) section.
+
 Things to know:
 
 - The data in the `txes`, `addresses` and `addresstxes` collections is the same as the data that the normal sync saves. The transaction data is prepared by the same code in both cases.
@@ -619,6 +621,14 @@ Things to know:
 #### Sample Crontab
 
 *Example crontab; update index every minute, dashboard every minute, market data every 2 minutes, peers and masternodes every 5 minutes, network crawler in three cycles*
+
+**NOTE:** The Dashboard page is filled by `scripts/update_dashboard.js` and not by the block sync. Without it the Dashboard page shows no data. After the first block sync, fill the dashboard once by hand with the command below and let the cron job add the new blocks from then on:
+
+```
+cd /path/to/explorer && node scripts/init_dashboard.js
+```
+
+`init_dashboard.js` reads the transactions that are already in the database in steps of 5000 blocks and does not use the wallet daemon. With no arguments it processes the whole blockchain. It can be run again at any time to build the dashboard data from scratch.
 
 **NOTE:** The connections, add nodes and statistics tables of the Network page are filled by the three `network-crawl` jobs and not by the peers sync. Without them the Network page stays empty. The page only lists nodes that were verified within the last 2 hours (`network_crawler.aging.reachable_ttl_hours`), so the jobs must run regularly.
 
